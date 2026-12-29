@@ -79,11 +79,28 @@
     </section>
 
     <section id="linksSection" aria-labelledby="linksTitle">
+      <div id="views" class="views" role="group" aria-label="What to show" hidden>
+        <button type="button" data-view="mine" aria-pressed="true">My links</button>
+        <button type="button" data-view="all" aria-pressed="false">All links</button>
+        <button type="button" data-view="users" aria-pressed="false">Users</button>
+      </div>
       <div class="linksHead">
         <h2 id="linksTitle">Your links <span id="linkCount"></span></h2>
         <button id="exportBtn" class="btn quiet" type="button" hidden>Export CSV</button>
       </div>
-      <input id="search" type="search" placeholder="Search your links" aria-label="Search your links" hidden>
+      <div class="filters">
+        <input id="search" type="search" placeholder="Search" aria-label="Search" hidden>
+        <select id="kindFilter" aria-label="Kind of link" hidden>
+          <option value="">All kinds</option>
+          <option value="direct">Direct links</option>
+          <option value="user">Users' links</option>
+          <option value="guest">Guest links</option>
+        </select>
+        <select id="sort" aria-label="Order" hidden>
+          <option value="new">Newest first</option>
+          <option value="clicks">Most clicks first</option>
+        </select>
+      </div>
       <p id="linksMessage" class="empty" role="status">Loading…</p>
       <button id="retryBtn" class="btn" type="button" hidden>Try again</button>
       <ul id="links"></ul>
@@ -111,6 +128,39 @@
       </div>
     </li>
   </template>
+
+  <template id="userRow">
+    <li>
+      <div class="what">
+        <p class="short"></p>
+        <p class="long"></p>
+        <p class="meta"></p>
+      </div>
+      <div class="actions">
+        <button class="btn quiet" type="button" data-act="links">See links</button>
+        <button class="btn" type="button" data-act="limits">Change limits</button>
+      </div>
+    </li>
+  </template>
+
+  <dialog id="limitsDialog" aria-labelledby="limitsTitle">
+    <h2 id="limitsTitle">Change limits</h2>
+    <p id="limitsUser" class="mono"></p>
+    <form id="limitsForm" novalidate>
+      <label for="directLimit">Direct links allowed</label>
+      <input id="directLimit" type="number" inputmode="numeric" min="0" max="500" step="1" required aria-describedby="directHint">
+      <p id="directHint" class="hint">Links like nano-url.org/name. Use 0 for none.</p>
+      <label for="linkLimit">Other links allowed</label>
+      <input id="linkLimit" type="number" inputmode="numeric" min="0" max="500" step="1" required aria-describedby="linkHint">
+      <p id="linkHint" class="hint">Links that carry the user's name. Everyone starts with 10.</p>
+      <p>Lowering a limit does not remove links that already exist.</p>
+      <p id="limitsError" class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button class="btn primary" type="submit">Save limits</button>
+        <button class="btn quiet" type="button" data-close>Cancel</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="signInDialog" aria-labelledby="signInTitle">
     <h2 id="signInTitle">Sign in</h2>

@@ -177,3 +177,76 @@ test("deleting an account removes its links and retires the name", async () => {
   assert.equal((await call("/api/claim", { as: "new@x.com", body: { username: "asha1" } })).status, 409);
   assert.equal((await call("/api/me", { as: "ravi@x.com", claims: ravi })).username, "ravi2");
 });
+
+const owner = (path, body) => call(path, { as: "owner@x.com", claims: { name: "owner.x" }, body });
+const limits = (username, linkLimit, directLimit) => owner("/api/admin/limits", { username, linkLimit, directLimit });
+
+test("admin pages and actions are closed to everyone else", async () => {
+  for (const as of [undefined, "asha@x.com"]) {
+    const status = as ? 403 : 401;
+    assert.equal((await call("/api/admin", { as, claims: asha })).status, status);
+    assert.equal((await call("/api/admin/limits", { as, claims: asha, body: { username: "asha1", linkLimit: 99, directLimit: 99 } })).status, status);
+    assert.equal((await call("/api/admin/delete", { as, claims: asha, body: { workspace: "asha1", code: "notes" } })).status, status);
+  }
+  assert.equal(await kv.get("plan:asha1"), null);
+  assert.equal(await kv.get("asha1/notes"), "https://e.com/notes");
+  await limits("asha1", 10, 3);
+  assert.equal((await go("/plan:asha1")).status, 404);
+});
+test("a user given direct links can make that many, and manage only their own", async () => {
+  const direct = (code, extra) => save("asha@x.com", { code, longUrl: "https://e.com", direct: true, ...extra }, asha);
+  await kv.put("quiz", "https://quiz.test/");
+  assert.equal((await direct("a1")).status, 403);
+  assert.equal((await limits("asha1", 10, 2)).status, 200);
+  assert.equal((await call("/api/me", { as: "asha@x.com", claims: asha })).directLimit, 2);
+  for (const [code, status] of [["quiz", 409], ["ravi2", 409], ["admin", 400], ["a1", 200], ["a2", 200], ["a3", 403]])
+    assert.equal((await direct(code)).status, status, code);
+  assert.equal((await direct("quiz", { update: true })).status, 403);
+  assert.equal((await direct("a1", { update: true, longUrl: "https://e.com/2" })).status, 200);
+  const remove = (as, claims, code) => call("/api/links/delete", { as, claims, body: { code, direct: true } });
+  assert.equal((await remove("asha@x.com", asha, "quiz")).status, 403);
+  assert.equal((await remove("ravi@x.com", ravi, "a1")).status, 403);
+  // The admin's own list leaves out other people's direct links; hers leaves out the admin's.
+  const codes = async (as, claims) => (await call("/api/links", { as, claims })).links.filter((l) => l.direct).map((l) => l.code);
+  assert.deepEqual(await codes("owner@x.com", { name: "owner.x" }), ["quiz"]);
+  assert.deepEqual(await codes("asha@x.com", asha), ["a1", "a2"]);
+  // An admin edit keeps the owner. Lowering the limit keeps links working and manageable.
+  await save("owner@x.com", { code: "a1", longUrl: "https://e.com/3", direct: true, update: true });
+  await limits("asha1", 10, 0);
+  assert.deepEqual(await codes("asha@x.com", asha), ["a1", "a2"]);
+  assert.equal((await go("/a1")).headers.get("location"), "https://e.com/3");
+  assert.equal((await remove("asha@x.com", asha, "a1")).status, 200);
+  assert.equal((await direct("a1")).status, 403);
+  await call("/api/account/delete", { as: "asha@x.com", claims: asha, body: {} });
+  assert.equal(await kv.get("a2"), null);
+  assert.equal(await kv.get("plan:asha1"), null);
+  assert.equal(await kv.get("quiz"), "https://quiz.test/");
+});
+test("custom link limits apply, and bad limits are refused", async () => {
+  await limits("asha1", 1, 0);
+  assert.equal((await save("asha@x.com", { code: "n", longUrl: "https://e.com" }, asha)).status, 403);
+  await limits("asha1", 2, 0);
+  assert.equal((await save("asha@x.com", { code: "n", longUrl: "https://e.com" }, asha)).status, 200);
+  await limits("ravi2", 0, 0);
+  assert.equal((await save("ravi@x.com", { code: "n", longUrl: "https://e.com" }, ravi)).status, 403);
+  for (const bad of [-1, 1.5, "5", 501, null, undefined]) assert.equal((await limits("asha1", 10, bad)).status, 400, String(bad));
+  assert.equal((await limits("nobody9", 10, 3)).status, 404);
+});
+test("admin sees every link and user, and can delete any link but no records", async () => {
+  await kv.put("quiz", "https://quiz.test/");
+  await kv.put("Old Name/x", "https://old.test/");
+  await kv.put("account:gone3", "deleted");
+  await save(undefined, { ...GUEST, code: "g", longUrl: "https://e.com" });
+  await go("/asha1/notes");
+  await new Promise((r) => setTimeout(r, 100));
+  const { links, users } = await owner("/api/admin");
+  assert.deepEqual(links.map((l) => `${l.workspace}/${l.code}`).sort(), ["@root/quiz", "Old Name/x", "asha1/notes", "guest_ab12/g"]);
+  assert.ok(links.find((l) => l.code === "notes").clicks >= 1);
+  assert.deepEqual(users.map((u) => [u.username, u.email]).sort(), [["Old Name", null], ["asha1", "asha@x.com"], ["ravi2", "ravi@x.com"]]);
+  const del = (workspace, code) => owner("/api/admin/delete", { workspace, code });
+  for (const l of links) assert.equal((await del(l.workspace, l.code)).status, 200);
+  assert.equal((await owner("/api/admin")).links.length, 0);
+  for (const [w, c] of [["@root", "account:asha1"], ["@root", "asha1/x"], ["account:asha1", "x"], ["", "x"], ["asha1", ""]])
+    assert.equal((await del(w, c)).status, 400, `${w}|${c}`);
+  assert.equal(await kv.get("account:asha1"), "asha@x.com");
+});

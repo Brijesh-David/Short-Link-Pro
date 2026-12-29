@@ -21,6 +21,11 @@ In Cloudflare, open **Workers & Pages → shortlink-engine → Settings**.
 
 Never commit either secret: this repository is public.
 
+## Admin
+
+Sign in with the `ADMIN_EMAIL` account. **All links** lists and deletes anyone's links. **Users** sets how
+many links a person may keep, including direct links (`nano-url.org/<code>`), which are 0 by default.
+
 ## Test the engine
 
 ```bash

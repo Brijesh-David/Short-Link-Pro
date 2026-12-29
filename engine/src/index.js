@@ -6,7 +6,9 @@ export { LinkStats };
  * KV layout
  *   <username>/<code>   -> long URL      a normal link
  *   <code>              -> long URL      a root link (admin, or users given a direct limit)
- *   account:<username>  -> owner's email, or "deleted" (names are never reused)
+ *   account:<username>  -> owner's email, "moved:<new name>" or "deleted" (names are never reused)
+ *   invite:<email>      -> username the admin set up, until that person first signs in
+ *   block:<username>    -> "1" while the admin has blocked the user
  *   uid:<firebase uid>  -> username
  *   plan:<username>     -> { linkLimit, directLimit } set by the admin; absent for most users
  * Link metadata: { longUrl, date, expires?, guest?, owner? }
@@ -19,6 +21,7 @@ const DAY = 86400;
 const GUEST_TTL = 7 * DAY;
 const ROOT = "@root"; // workspace name for root links in API calls and stats
 const RESERVED_NAMES = ["admin", "root", "support", "help", "official", "moderator", "system", "guest", "temp"];
+const REPORT_REASONS = ["scam", "virus", "offensive", "other"];
 const RESERVED_ROOT_CODES = ["api", "robots.txt", "favicon.ico", "sitemap.xml"];
 
 const CORS = {
@@ -38,10 +41,12 @@ const fail = (status, message) => { throw new ApiError(status, message); };
 const reply = (data, status = 200) =>
   Response.json(data, { status, headers: { ...CORS, "Cache-Control": "no-store" } });
 
-const isInternal = (key) => /^(account|uid|plan):/.test(key);
+const isInternal = (key) => /^(account|uid|plan|invite|block):/.test(key);
 // Paths that WordPress and config scanners ask for all day. No link may use them.
 const isScannerPath = (key) => /^(wp-|\.)|\.php$/i.test(key);
 const statsFor = (env, workspace) => env.STATS.get(env.STATS.idFromName(workspace));
+const reportsOf = (env) => statsFor(env, "@reports");
+const isLive = (owner) => !!owner && owner !== "deleted" && !owner.startsWith("moved:");
 const keyFor = (workspace, code) => (workspace === ROOT ? code : `${workspace}/${code}`);
 
 async function sha256(text) {
@@ -76,10 +81,36 @@ const validName = (name) => /^[a-z0-9][a-z0-9._-]{1,31}$/.test(name);
 
 // ---------- Accounts ----------
 
+/** Follows renames to the name in use today. */
+async function currentName(name, env) {
+  for (let i = 0; i < 5; i++) {
+    const owner = await env.LINKS_KV.get(`account:${name}`);
+    if (!owner?.startsWith("moved:")) break;
+    name = owner.slice(6);
+  }
+  return name;
+}
+
+const isBlocked = async (env, username) => !!username && (await env.LINKS_KV.get(`block:${username}`)) !== null;
+async function refuseBlocked(env, username) {
+  if (await isBlocked(env, username)) fail(403, "Your account is blocked. Contact the site owner.");
+}
+
 /** The workspace this user owns, or null when they still have to claim one. */
 async function workspaceOf(user, env) {
   const saved = await env.LINKS_KV.get(`uid:${user.uid}`);
-  if (saved) return saved;
+  if (saved) {
+    const current = await currentName(saved, env);
+    if (current !== saved) await env.LINKS_KV.put(`uid:${user.uid}`, current);
+    return current;
+  }
+  const invited = await env.LINKS_KV.get(`invite:${user.email}`);
+  if (invited) {
+    const current = await currentName(invited, env);
+    await env.LINKS_KV.put(`uid:${user.uid}`, current);
+    await env.LINKS_KV.delete(`invite:${user.email}`);
+    return current;
+  }
 
   // Accounts from before uid records existed. The name in the token is chosen by
   // the user, so it only counts if the stored owner email matches.
@@ -130,6 +161,75 @@ async function nameStatus(name, user, env) {
   // Links made before names were registered: do not let a stranger adopt them.
   const existing = await env.LINKS_KV.list({ prefix: `${name}/`, limit: 1 });
   return existing.keys.length ? "That name is taken." : null;
+}
+
+// ---------- Admin: users ----------
+
+function cleanLimits(body) {
+  const limits = { linkLimit: body.linkLimit, directLimit: body.directLimit };
+  if (!Object.values(limits).every((n) => Number.isInteger(n) && n >= 0 && n <= 500))
+    fail(400, "Limits must be whole numbers from 0 to 500.");
+  return limits;
+}
+/** Names given by the admin need no number, unlike the ones people pick themselves. */
+function cleanName(value) {
+  const name = String(value ?? "").trim().toLowerCase();
+  if (!validName(name) || name.startsWith("guest_")) fail(400, "Use 2 to 32 letters (a to z), numbers, dots or dashes in the name.");
+  return name;
+}
+async function requireAccount(env, username) {
+  const email = await env.LINKS_KV.get(`account:${username}`);
+  if (!isLive(email)) fail(404, "That user has not registered a link name.");
+  return email;
+}
+
+/** Sets up a name for someone by email. Also returns a name from before registration to its user. */
+async function addUser(env, body) {
+  const username = cleanName(body.username), limits = cleanLimits(body);
+  const email = String(body.email ?? "").trim().toLowerCase();
+  if (!/^[^\s@:]+@[^\s@:]+\.[^\s@:]+$/.test(email) || email.length > 254) fail(400, "Enter a valid email address.");
+  if (await env.LINKS_KV.get(`account:${username}`)) fail(409, "That name is taken.");
+  for (const { name } of await listKeys(env, "account:"))
+    if ((await env.LINKS_KV.get(name))?.toLowerCase() === email)
+      fail(409, `${email} already has the name "${name.slice(8)}". Edit that user instead.`);
+  await env.LINKS_KV.put(`account:${username}`, email);
+  await env.LINKS_KV.put(`invite:${email}`, username);
+  await env.LINKS_KV.put(`plan:${username}`, JSON.stringify(limits));
+  return { username, email, ...limits, blocked: false };
+}
+
+/** Gives a user a new name. Their old links keep working, see findLink. */
+async function renameUser(env, body) {
+  const from = String(body.username ?? ""), to = cleanName(body.newName);
+  const email = await requireAccount(env, from);
+  if (from === to) return { username: to };
+  if (await isBlocked(env, from)) fail(409, "Unblock this user before changing the name.");
+  const holder = await env.LINKS_KV.get(`account:${to}`);
+  // The same email means an earlier rename stopped half way, so finish it.
+  if (holder && holder !== email && holder !== `moved:${from}`) fail(409, "That name is taken.");
+  const links = await listKeys(env, `${from}/`);
+  if (!holder && (await env.LINKS_KV.list({ prefix: `${to}/`, limit: 1 })).keys.length) fail(409, "That name is taken.");
+  if (links.length > 200) fail(409, "This user has too many links to rename.");
+
+  // Copy everything first and remove the originals last, so a failure loses nothing.
+  await env.LINKS_KV.put(`account:${to}`, email);
+  const copy = async (key, target, metadata) => {
+    const value = await env.LINKS_KV.get(key.name);
+    if (value !== null) await env.LINKS_KV.put(target, value, { metadata, ...(key.expiration && { expiration: key.expiration }) });
+  };
+  for (const key of links) await copy(key, to + key.name.slice(from.length), key.metadata);
+  const plan = await env.LINKS_KV.get(`plan:${from}`);
+  if (plan) {
+    for (const key of await rootKeysOf(env, from)) await copy(key, key.name, { ...key.metadata, owner: to });
+    await env.LINKS_KV.put(`plan:${to}`, plan);
+  }
+  await statsFor(env, to).load(await statsFor(env, from).all());
+  await env.LINKS_KV.put(`account:${from}`, `moved:${to}`);
+  for (const key of links) await env.LINKS_KV.delete(key.name);
+  if (plan) await env.LINKS_KV.delete(`plan:${from}`);
+  await statsFor(env, from).clear();
+  await reportsOf(env).moveReports(from, to);
+  return { username: to };
 }
 
 // ---------- Links ----------
@@ -189,11 +289,20 @@ async function adminOverview(env) {
   const names = new Set(all.filter((k) => k.name.startsWith("account:")).map((k) => k.name.slice(8)));
   // Links from before names were registered: show the name even though nobody owns it.
   for (const space of spaces) if (space !== ROOT) names.add(space);
+  const blocked = new Set(all.filter((k) => k.name.startsWith("block:")).map((k) => k.name.slice(6)));
   const users = await Promise.all([...names].map(async (username) => {
     const [email, plan] = await Promise.all([env.LINKS_KV.get(`account:${username}`), planOf(username, env)]);
-    return { username, email, linkLimit: plan.linkLimit, directLimit: plan.directLimit };
+    return { username, email, linkLimit: plan.linkLimit, directLimit: plan.directLimit, blocked: blocked.has(username) };
   }));
-  return { links, users: users.filter((u) => u.email !== "deleted") };
+
+  // Drop reports whose link has expired. The delay allows for a listing that lags.
+  const keys = new Set(linkKeys.map((k) => k.name));
+  const reports = [];
+  for (const report of await reportsOf(env).reports()) {
+    if (keys.has(report.link)) reports.push(report);
+    else if (Date.now() - report.last > 3600_000) await reportsOf(env).dismiss(report.link);
+  }
+  return { links, reports, users: users.filter((u) => !u.email || isLive(u.email)) };
 }
 
 async function saveLink(request, env, ctx, body) {
@@ -206,6 +315,7 @@ async function saveLink(request, env, ctx, body) {
     const access = await requireWorkspace(request, env, body.direct === true);
     ({ workspace, username } = access);
     isAdmin = access.user.isAdmin;
+    await refuseBlocked(env, username);
   } else {
     if (body.direct) fail(401, "Please sign in again.");
     workspace = String(body.guestId ?? "");
@@ -282,6 +392,7 @@ async function deleteLink(request, env, body) {
   if (request.headers.has("Authorization")) {
     const access = await requireWorkspace(request, env, body.direct === true);
     workspace = access.workspace;
+    await refuseBlocked(env, access.username);
     if (workspace === ROOT) {
       if (!isRootLink(code)) fail(400, "That is not a direct link.");
       if (!access.user.isAdmin) {
@@ -304,6 +415,7 @@ async function deleteLink(request, env, body) {
 async function removeLink(env, workspace, code) {
   await env.LINKS_KV.delete(keyFor(workspace, code));
   await statsFor(env, workspace).remove(code).catch(() => {});
+  await reportsOf(env).dismiss(keyFor(workspace, code)).catch(() => {});
 }
 
 // ---------- API ----------
@@ -314,9 +426,9 @@ async function api(request, env, ctx, path) {
   if (route === "GET /api/me") {
     const user = await requireUser(request, env);
     const username = await workspaceOf(user, env);
-    if (user.isAdmin) return { username, isAdmin: true, limit: null, directLimit: null };
+    if (user.isAdmin) return { username, isAdmin: true, limit: null, directLimit: null, reports: await reportsOf(env).reportCount().catch(() => 0) };
     const plan = await planOf(username, env);
-    return { username, isAdmin: false, limit: plan.linkLimit, directLimit: plan.directLimit };
+    return { username, isAdmin: false, limit: plan.linkLimit, directLimit: plan.directLimit, blocked: await isBlocked(env, username) };
   }
   if (route === "GET /api/links") {
     const { user, workspace } = await requireWorkspace(request, env, false);
@@ -352,13 +464,45 @@ async function api(request, env, ctx, path) {
     case "/api/admin/limits": {
       await requireAdmin(request, env);
       const username = String(body.username ?? "");
-      const owner = await env.LINKS_KV.get(`account:${username}`);
-      if (!owner || owner === "deleted") fail(404, "That user has not registered a link name.");
-      const limits = { linkLimit: body.linkLimit, directLimit: body.directLimit };
-      if (!Object.values(limits).every((n) => Number.isInteger(n) && n >= 0 && n <= 500))
-        fail(400, "Limits must be whole numbers from 0 to 500.");
+      await requireAccount(env, username);
+      const limits = cleanLimits(body);
       await env.LINKS_KV.put(`plan:${username}`, JSON.stringify(limits));
       return { username, ...limits };
+    }
+
+    case "/api/admin/add":
+      await requireAdmin(request, env);
+      return addUser(env, body);
+
+    case "/api/admin/rename":
+      await requireAdmin(request, env);
+      return renameUser(env, body);
+
+    case "/api/admin/block": {
+      const admin = await requireAdmin(request, env);
+      const username = String(body.username ?? "");
+      if (!username || username.includes("/") || username.startsWith("@")) fail(400, "That is not a user.");
+      if (username === (await workspaceOf(admin, env))) fail(400, "You cannot block yourself.");
+      if (body.blocked === true) await env.LINKS_KV.put(`block:${username}`, "1");
+      else await env.LINKS_KV.delete(`block:${username}`);
+      return { username, blocked: body.blocked === true };
+    }
+
+    case "/api/admin/dismiss":
+      await requireAdmin(request, env);
+      await reportsOf(env).dismiss(String(body.link ?? ""));
+      return { success: true };
+
+    case "/api/report": {
+      const text = String(body.link ?? "").trim().replace(/^(https?:\/\/)?/i, "https://");
+      let url;
+      try { url = new URL(text); } catch { fail(400, "Enter the short link, for example nano-url.org/abc."); }
+      if (url.hostname !== new URL(request.url).hostname) fail(400, "Only links on nano-url.org can be reported here.");
+      if (!REPORT_REASONS.includes(body.reason)) fail(400, "Choose what is wrong with the link.");
+      const found = await findLink(url, env);
+      if (!found) fail(404, "That link does not exist, or it has already been removed.");
+      await reportsOf(env).report(found.key, body.reason, String(body.details ?? "").trim().slice(0, 500));
+      return { success: true };
     }
 
     case "/api/admin/delete": {
@@ -385,6 +529,8 @@ async function api(request, env, ctx, path) {
     case "/api/account/delete": {
       const user = await requireUser(request, env);
       const name = await workspaceOf(user, env);
+      // Otherwise a blocked user could delete the account and start again.
+      await refuseBlocked(env, name);
       if (name) {
         if ((await planOf(name, env)).custom) {
           for (const key of await rootKeysOf(env, name)) await removeLink(env, ROOT, key.name);
@@ -403,43 +549,63 @@ async function api(request, env, ctx, path) {
 
 // ---------- Redirects ----------
 
-function notFound(env) {
+function messagePage(env, status, title, text) {
   return new Response(
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Link not found</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f6fb;color:#111a3a;font:17px/1.5 system-ui,sans-serif}
+<title>${title}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f6fb;color:#111a3a;font:17px/1.5 system-ui,sans-serif}
 main{padding:24px;max-width:26rem}h1{font-size:1.8rem;margin:0 0 .5rem}p{margin:0 0 1.5rem;color:#4b557a}a{color:#2f3fd0;font-weight:600}
 @media(prefers-color-scheme:dark){body{background:#0b1026;color:#eef1ff}p{color:#a9b2d6}a{color:#8fa2ff}}</style>
-<main><h1>This link does not exist</h1><p>It may have expired or been deleted. Check the spelling, or ask the person who sent it.</p><a href="${env.APP_URL}">Make a short link</a></main></html>`,
-    { status: 404, headers: { "Content-Type": "text/html; charset=utf-8" } },
+<main><h1>${title}</h1><p>${text}</p><a href="${env.APP_URL}">Make a short link</a></main></html>`,
+    { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
   );
 }
 
-async function redirect(url, env, ctx, isVisit) {
+/** Finds the link behind a short address: { key, longUrl, workspace, blocked }, or null. */
+async function findLink(url, env) {
   const raw = url.pathname.slice(1).replace(/\/+$/, "");
-  if (raw === "") return Response.redirect(env.APP_URL, 302);
-  if (raw === "robots.txt") return new Response("User-agent: *\nDisallow: /api/\n");
-  if (isScannerPath(raw)) return new Response("Not found", { status: 404 });
-
   let decoded = raw;
   try {
     decoded = decodeURIComponent(raw).normalize("NFC");
   } catch {}
-  // Exact match first, then lower case, because codes are saved in lower case.
-  for (const key of new Set([decoded, raw, decoded.toLowerCase()])) {
-    if (isInternal(key) || new TextEncoder().encode(key).length > 512) continue;
-    const longUrl = await env.LINKS_KV.get(key);
-    if (!longUrl) continue;
+  const read = async (key) => {
+    if (!key || isInternal(key) || new TextEncoder().encode(key).length > 512) return null;
     const slash = key.indexOf("/");
     const workspace = slash < 0 ? ROOT : key.slice(0, slash);
-    // Counted after the visitor is on their way, and never allowed to break a link.
-    if (isVisit) ctx.waitUntil(statsFor(env, workspace).hit(key.slice(slash + 1)).catch(() => {}));
-    try {
-      return Response.redirect(longUrl, 302);
-    } catch {
-      break; // the stored value is not a URL
-    }
+    const [{ value, metadata }, blocked] = await Promise.all([
+      env.LINKS_KV.getWithMetadata(key),
+      workspace !== ROOT && isBlocked(env, workspace),
+    ]);
+    if (!value) return null;
+    return { key, longUrl: value, workspace, blocked: blocked || (await isBlocked(env, metadata?.owner)) };
+  };
+  // Exact match first, then lower case, because codes are saved in lower case.
+  for (const key of new Set([decoded, raw, decoded.toLowerCase()])) {
+    const found = await read(key);
+    if (found) return found;
   }
-  return notFound(env);
+  // The user may have been given a new name since this link was shared.
+  const [name, ...rest] = decoded.toLowerCase().split("/");
+  if (!rest.length || !validName(name)) return null;
+  const current = await currentName(name, env);
+  return current === name ? null : read(`${current}/${rest.join("/")}`);
+}
+
+async function redirect(url, env, ctx, isVisit) {
+  const path = url.pathname.slice(1);
+  if (/^\/*$/.test(path)) return Response.redirect(env.APP_URL, 302);
+  if (path === "robots.txt") return new Response("User-agent: *\nDisallow: /api/\n");
+  if (isScannerPath(path)) return new Response("Not found", { status: 404 });
+
+  const found = await findLink(url, env);
+  if (found?.blocked)
+    return messagePage(env, 403, "This link has been turned off", "The site owner turned it off because of how it was used.");
+  if (found && URL.canParse(found.longUrl)) {
+    // Counted after the visitor is on their way, and never allowed to break a link.
+    if (isVisit) ctx.waitUntil(statsFor(env, found.workspace).hit(found.key.slice(found.key.indexOf("/") + 1)).catch(() => {}));
+    return Response.redirect(found.longUrl, 302);
+  }
+  return messagePage(env, 404, "This link does not exist",
+    "It may have expired or been deleted. Check the spelling, or ask the person who sent it.");
 }
 
 export default {

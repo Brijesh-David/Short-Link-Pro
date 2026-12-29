@@ -32,7 +32,7 @@ main { display: grid; gap: 40px; grid-template-columns: minmax(0, 1fr); }
 
 /* Form fields */
 label, legend { display: block; font-weight: 600; font-size: .92rem; margin-bottom: 6px; padding: 0; }
-input:not([type=radio]), select {
+input:not([type=radio]), select, textarea {
   width: 100%; min-height: 48px; padding: 10px 14px; font: inherit; color: var(--ink);
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
 }
@@ -97,6 +97,8 @@ input::placeholder { color: var(--soft); opacity: .8; }
 .filters { display: flex; flex-wrap: wrap; gap: 10px; width: 100%; }
 .filters input { flex: 1 1 240px; width: auto; }
 .filters select { flex: 0 1 auto; width: auto; }
+textarea { resize: vertical; }
+.details:not(:empty) { margin-top: 6px; overflow-wrap: anywhere; }
 .hint { font-size: .88rem; color: var(--soft); }
 dialog form > .hint { margin-top: 6px; }
 .linksHead { display: flex; width: 100%; justify-content: space-between; align-items: center; min-height: 44px; }
@@ -119,6 +121,7 @@ dialog { width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
 dialog::backdrop { background: rgb(8 12 32 / .6); }
 dialog > * + *, dialog form > * + * { margin-top: 14px; }
 dialog form label { margin-bottom: -8px; }
+dialog form div > label { margin-bottom: 6px; }
 dialog .actions > * { margin-top: 0; }
 dialog .close { margin-left: -18px; }
 dialog .primary.close { margin-left: 0; }
@@ -140,7 +143,7 @@ canvas { display: block; margin-inline: auto; width: 208px; height: 208px; borde
   .kind { grid-template-columns: 1fr; }
   #links li { flex-direction: column; align-items: stretch; gap: 8px; }
   .views { width: 100%; }
-  .views button { flex: 1; padding-inline: 8px; }
+  .views button { flex: 1 1 auto; padding-inline: 6px; font-size: .92rem; }
   .filters select { flex: 1 1 130px; }
   #links .actions { margin-left: 0; }
   #links .btn[data-act=copy] { margin-right: 6px; }

@@ -141,16 +141,61 @@ function userRow(user) {
   const row = $("userRow").content.cloneNode(true).firstElementChild;
   const own = state.admin.links.filter((l) => l.workspace === user.username).length;
   const direct = state.admin.links.filter((l) => l.owner === user.username).length;
-  row.querySelector(".short").textContent = user.username;
-  row.querySelector(".long").textContent = user.email || "No email on record. This name was used before names were registered.";
   const isMe = user.username === state.username; // the admin has no limits
-  row.querySelector(".meta").textContent = isMe ? "This is you. No limits." : `${own} of ${user.linkLimit} links · ${direct} of ${user.directLimit} direct links`;
-  const [links, limits] = row.querySelectorAll("[data-act]");
-  links.onclick = () => setView("all", user.username);
-  limits.onclick = () => openLimits(user);
-  if (!user.email || isMe) limits.remove();
-  for (const button of row.querySelectorAll("[data-act]")) button.setAttribute("aria-label", `${button.textContent}: ${user.username}`);
+  row.querySelector(".short").textContent = user.username;
+  row.querySelector(".long").textContent = user.email || "No email on record. Add one to give this person access to the links.";
+  row.querySelector(".meta").textContent = (user.blocked ? "Blocked · " : "") +
+    (isMe ? "This is you. No limits." : `${own} of ${user.linkLimit} links · ${direct} of ${user.directLimit} direct links`);
+  const act = (name) => row.querySelector(`[data-act=${name}]`);
+  act("links").onclick = () => setView("all", user.username);
+  act("edit").onclick = () => openUser(user);
+  if (!user.email) act("edit").textContent = "Add email";
+  act("block").textContent = user.blocked ? "Unblock" : "Block";
+  act("block").onclick = () => setBlocked(user.username, !user.blocked);
+  if (isMe) { act("edit").remove(); act("block").remove(); }
+  labelButtons(row, user.username);
   return row;
+}
+function labelButtons(row, name) {
+  for (const button of row.querySelectorAll("[data-act]")) button.setAttribute("aria-label", `${button.textContent}: ${name}`);
+}
+
+const REASONS = Object.fromEntries([...$("reportReason").options].map((o) => [o.value, o.text]));
+function reportRow(report) {
+  const row = $("reportRow").content.cloneNode(true).firstElementChild;
+  const link = state.admin.links.find((l) => pathOf(l) === report.link);
+  const username = link.direct ? link.owner : link.workspace;
+  row.querySelector(".short").textContent = `${HOST}/${report.link}`;
+  row.querySelector(".short").href = `${ENGINE}/${report.link}`;
+  // Shown as plain text, so a harmful address is not opened by accident.
+  row.querySelector(".long").textContent = link.longUrl;
+  row.querySelector(".meta").textContent = `${REASONS[report.reason]} · ${report.count === 1 ? "1 report" : `${report.count} reports`} · ${day(report.last)}`;
+  row.querySelector(".details").textContent = report.details;
+  const act = (name) => row.querySelector(`[data-act=${name}]`);
+  act("delete").onclick = () => rowActions.delete(link);
+  act("dismiss").onclick = async () => {
+    try {
+      await api("/api/admin/dismiss", { link: report.link });
+      state.admin.reports = state.admin.reports.filter((r) => r !== report);
+      renderLinks();
+    } catch (error) { toast(error.message); }
+  };
+  // Guests are not in the list of users, so there is nobody to block.
+  const user = state.admin.users.find((u) => u.username === username);
+  if (!user || user.blocked || username === state.username) act("block").remove();
+  else act("block").onclick = () => setBlocked(username, true);
+  labelButtons(row, report.link);
+  return row;
+}
+
+async function setBlocked(username, blocked) {
+  if (blocked && !(await confirmAction(`Block ${username}?`, "All their links stop working, and they cannot make or change links. You can unblock them later.", "Block user"))) return;
+  try {
+    await api("/api/admin/block", { username, blocked });
+    state.admin.users.find((u) => u.username === username).blocked = blocked;
+    renderLinks();
+    toast(`User ${blocked ? "blocked" : "unblocked"}. It can take a minute to apply.`);
+  } catch (error) { toast(error.message); }
 }
 
 /** The links on screen, after search, filter and order. */
@@ -169,10 +214,11 @@ function renderLinks() {
   if (view !== "mine" && !state.admin) return;
   const query = $("search").value.trim().toLowerCase();
   let shown, total, row;
-  if (view === "users") {
-    shown = state.admin.users.filter((u) => `${u.username} ${u.email || ""}`.toLowerCase().includes(query));
-    [total, row] = [state.admin.users.length, userRow];
-    $("linkCount").textContent = total;
+  if (view === "users" || view === "reports") {
+    const text = view === "users" ? (u) => `${u.username} ${u.email || ""}` : (r) => `${r.link} ${r.details}`;
+    shown = state.admin[view].filter((item) => text(item).toLowerCase().includes(query));
+    [total, row] = [state.admin[view].length, view === "users" ? userRow : reportRow];
+    $("linkCount").textContent = total || "";
   } else {
     shown = visibleLinks();
     [total, row] = [(view === "all" ? state.admin.links : state.links).length, linkRow];
@@ -182,18 +228,23 @@ function renderLinks() {
       : `${total - direct} of ${state.limit}${state.directLimit || direct ? `, ${direct} of ${state.directLimit} direct` : ""}`;
   }
   $("links").replaceChildren(...shown.map(row));
-  $("search").hidden = view === "mine" && total < 5 && !query;
+  if (state.admin) showReportCount(state.admin.reports.length);
+  $("addUserBtn").hidden = view !== "users";
+  $("search").hidden = (view === "mine" || view === "reports") && total < 5 && !query;
   $("kindFilter").hidden = $("sort").hidden = view !== "all";
-  $("exportBtn").hidden = !total || view === "users";
+  $("exportBtn").hidden = !total || view === "users" || view === "reports";
   $("retryBtn").hidden = true;
   $("linksMessage").hidden = shown.length > 0;
-  $("linksMessage").textContent = total ? "Nothing matches your search." : view === "mine" ? "No links yet. Make your first one above." : "Nothing here yet.";
+  $("linksMessage").textContent = total ? "Nothing matches your search." : { mine: "No links yet. Make your first one above.", reports: "No reports to check." }[view] || "Nothing here yet.";
+}
+function showReportCount(count) {
+  document.querySelector("[data-view=reports]").textContent = count ? `Reports (${count})` : "Reports";
 }
 
 function setView(view, search = "") {
   state.view = view;
   for (const button of $("views").children) button.setAttribute("aria-pressed", button.dataset.view === view);
-  $("linksTitle").firstChild.textContent = { mine: "Your links ", all: "All links ", users: "Users " }[view];
+  $("linksTitle").firstChild.textContent = { mine: "Your links ", all: "All links ", users: "Users ", reports: "Reports " }[view];
   $("search").value = search;
   $("kindFilter").value = "";
   if (view === "mine") return renderLinks();
@@ -207,7 +258,7 @@ async function loadAdmin() {
   const session = state.session;
   $("links").replaceChildren();
   $("linkCount").textContent = "";
-  for (const id of ["search", "kindFilter", "sort", "exportBtn", "retryBtn"]) $(id).hidden = true;
+  for (const id of ["search", "kindFilter", "sort", "exportBtn", "addUserBtn", "retryBtn"]) $(id).hidden = true;
   $("linksMessage").textContent = "Loading…";
   $("linksMessage").hidden = false;
   try {
@@ -224,26 +275,66 @@ async function loadAdmin() {
   }
 }
 
-let limitsFor = null;
-function openLimits(user) {
-  limitsFor = user;
-  showError("limitsError");
-  $("limitsUser").textContent = user.username;
-  $("directLimit").value = user.directLimit;
-  $("linkLimit").value = user.linkLimit;
-  $("limitsDialog").showModal();
+let editedUser = null; // null while adding someone new
+function openUser(user) {
+  editedUser = user;
+  const known = !!user?.email;
+  showError("userError");
+  $("userTitle").textContent = known ? `Edit ${user.username}` : user ? `Add an email for ${user.username}` : "Add user";
+  $("userEmailField").hidden = known;
+  $("userEmail").value = "";
+  $("userName").value = user?.username ?? "";
+  $("userName").disabled = !!user && !known;
+  $("nameHint").textContent = known
+    ? "Links they already shared under the old name keep working."
+    : "Any free name, with or without a number, such as asha.patel. It is ready when they sign in.";
+  $("directLimit").value = user?.directLimit ?? 3;
+  $("linkLimit").value = user?.linkLimit ?? 10;
+  $("userDialog").showModal();
 }
-$("limitsForm").onsubmit = (event) => {
+$("addUserBtn").onclick = () => openUser(null);
+$("userForm").onsubmit = (event) => {
   event.preventDefault();
-  showError("limitsError");
-  const user = limitsFor, directLimit = $("directLimit").valueAsNumber, linkLimit = $("linkLimit").valueAsNumber;
-  busy($("limitsForm").querySelector("[type=submit]"), async () => {
+  showError("userError");
+  const user = editedUser, username = $("userName").value.trim().toLowerCase();
+  const limits = { directLimit: $("directLimit").valueAsNumber, linkLimit: $("linkLimit").valueAsNumber };
+  busy($("userForm").querySelector("[type=submit]"), async () => {
     try {
-      Object.assign(user, await api("/api/admin/limits", { username: user.username, directLimit, linkLimit }));
+      if (user?.email) {
+        Object.assign(user, await api("/api/admin/limits", { username: user.username, ...limits }));
+        if (username !== user.username) {
+          const from = user.username;
+          user.username = (await api("/api/admin/rename", { username: from, newName: username })).username;
+          for (const link of state.admin.links) {
+            if (link.workspace === from) link.workspace = user.username;
+            if (link.owner === from) link.owner = user.username;
+          }
+          for (const report of state.admin.reports)
+            if (report.link.startsWith(`${from}/`)) report.link = user.username + report.link.slice(from.length);
+        }
+      } else {
+        const added = await api("/api/admin/add", { email: $("userEmail").value, username, ...limits });
+        if (user) Object.assign(user, added);
+        else state.admin.users.push(added);
+      }
+      state.admin.users.sort((a, b) => a.username.localeCompare(b.username));
       renderLinks();
-      $("limitsDialog").close();
-      toast("Limits saved. They can take a minute to apply.");
-    } catch (error) { showError("limitsError", error.message); }
+      $("userDialog").close();
+      toast("Saved. It can take a minute to apply.");
+    } catch (error) { showError("userError", error.message); }
+  });
+};
+
+$("reportForm").onsubmit = (event) => {
+  event.preventDefault();
+  showError("reportError");
+  busy($("reportForm").querySelector("[type=submit]"), async () => {
+    try {
+      await api("/api/report", { link: $("reportLink").value, reason: $("reportReason").value, details: $("reportDetails").value });
+      $("reportForm").reset();
+      $("reportDialog").close();
+      toast("Thank you. We will check this link.");
+    } catch (error) { showError("reportError", error.message); }
   });
 };
 
@@ -282,7 +373,10 @@ const rowActions = {
       if (!state.user) guest.save(guest.stored().filter((l) => l.shortcode !== link.code));
       const others = (l) => pathOf(l) !== pathOf(link);
       state.links = state.links.filter(others);
-      if (state.admin) state.admin.links = state.admin.links.filter(others);
+      if (state.admin) {
+        state.admin.links = state.admin.links.filter(others);
+        state.admin.reports = state.admin.reports.filter((r) => r.link !== pathOf(link));
+      }
       renderLinks();
       toast("Link deleted");
     } catch (error) { toast(error.message); }
@@ -315,7 +409,7 @@ $("createForm").onsubmit = (event) => {
       }
       // Shown straight away: a fresh listing can lag by up to a minute.
       state.links.unshift(link);
-      state.admin = null;
+      state.admin = null; // reload the admin pages next time
       setView("mine");
       $("createForm").reset();
       updatePrefix();
@@ -419,7 +513,7 @@ async function start(user) {
   $("search").value = "";
   $("linksTitle").firstChild.textContent = "Your links ";
   for (const button of $("views").children) button.setAttribute("aria-pressed", button.dataset.view === "mine");
-  $("views").hidden = $("kindFilter").hidden = $("sort").hidden = true;
+  $("views").hidden = $("addUserBtn").hidden = $("kindFilter").hidden = $("sort").hidden = true;
   $("result").hidden = $("claim").hidden = $("exportBtn").hidden = $("search").hidden = $("retryBtn").hidden = true;
   $("linksMessage").textContent = "Loading…";
   $("linksMessage").hidden = false;
@@ -432,8 +526,9 @@ async function start(user) {
   if (user) {
     $("signInDialog").close();
     $("accountEmail").textContent = user.email;
+    let me;
     try {
-      const me = await api("/api/me");
+      me = await api("/api/me");
       if (session !== state.session) return;
       Object.assign(state, me);
     } catch (error) {
@@ -444,6 +539,8 @@ async function start(user) {
     }
     $("kindField").hidden = !canDirect();
     $("views").hidden = !state.isAdmin;
+    showReportCount(me.reports);
+    if (me.blocked) showError("createError", "Your account is blocked. Your links are turned off and you cannot make new ones.");
     // Only the admin starts on Direct; others have few of them to spend.
     for (const radio of document.querySelectorAll("[name=kind]"))
       radio.checked = radio.defaultChecked = (radio.value === "direct") === state.isAdmin;

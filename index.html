@@ -83,10 +83,12 @@
         <button type="button" data-view="mine" aria-pressed="true">My links</button>
         <button type="button" data-view="all" aria-pressed="false">All links</button>
         <button type="button" data-view="users" aria-pressed="false">Users</button>
+        <button type="button" data-view="reports" aria-pressed="false">Reports</button>
       </div>
       <div class="linksHead">
         <h2 id="linksTitle">Your links <span id="linkCount"></span></h2>
         <button id="exportBtn" class="btn quiet" type="button" hidden>Export CSV</button>
+        <button id="addUserBtn" class="btn" type="button" hidden>Add user</button>
       </div>
       <div class="filters">
         <input id="search" type="search" placeholder="Search" aria-label="Search" hidden>
@@ -110,6 +112,7 @@
   <footer>
     <button type="button" class="link" data-open="supportDialog">Support the developer</button>
     <a href="https://nano-url.org/brijesh.david/feedback" target="_blank" rel="noopener">Send feedback</a>
+    <button type="button" class="link" data-open="reportDialog">Report a link</button>
     <button type="button" class="link" data-open="disclaimerDialog">Disclaimer</button>
   </footer>
 
@@ -138,25 +141,70 @@
       </div>
       <div class="actions">
         <button class="btn quiet" type="button" data-act="links">See links</button>
-        <button class="btn" type="button" data-act="limits">Change limits</button>
+        <button class="btn" type="button" data-act="edit">Edit</button>
+        <button class="btn quiet danger" type="button" data-act="block">Block</button>
       </div>
     </li>
   </template>
 
-  <dialog id="limitsDialog" aria-labelledby="limitsTitle">
-    <h2 id="limitsTitle">Change limits</h2>
-    <p id="limitsUser" class="mono"></p>
-    <form id="limitsForm" novalidate>
-      <label for="directLimit">Direct links allowed</label>
-      <input id="directLimit" type="number" inputmode="numeric" min="0" max="500" step="1" required aria-describedby="directHint">
-      <p id="directHint" class="hint">Links like nano-url.org/name. Use 0 for none.</p>
-      <label for="linkLimit">Other links allowed</label>
-      <input id="linkLimit" type="number" inputmode="numeric" min="0" max="500" step="1" required aria-describedby="linkHint">
-      <p id="linkHint" class="hint">Links that carry the user's name. Everyone starts with 10.</p>
-      <p>Lowering a limit does not remove links that already exist.</p>
-      <p id="limitsError" class="error" role="alert" hidden></p>
+  <template id="reportRow">
+    <li>
+      <div class="what">
+        <a class="short" target="_blank" rel="noopener"></a>
+        <p class="long"></p>
+        <p class="meta"></p>
+        <p class="details"></p>
+      </div>
       <div class="actions">
-        <button class="btn primary" type="submit">Save limits</button>
+        <button class="btn" type="button" data-act="dismiss">Dismiss</button>
+        <button class="btn quiet danger" type="button" data-act="delete">Delete link</button>
+        <button class="btn quiet danger" type="button" data-act="block">Block user</button>
+      </div>
+    </li>
+  </template>
+
+  <dialog id="userDialog" aria-labelledby="userTitle">
+    <h2 id="userTitle"></h2>
+    <form id="userForm" novalidate>
+      <div id="userEmailField">
+        <label for="userEmail">Email they sign in with</label>
+        <input id="userEmail" type="email" autocomplete="off">
+      </div>
+      <label for="userName">Link name</label>
+      <input id="userName" type="text" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="nameHint">
+      <p id="nameHint" class="hint"></p>
+      <label for="directLimit">Direct links allowed</label>
+      <input id="directLimit" type="number" inputmode="numeric" min="0" max="500" step="1" aria-describedby="directHint">
+      <p id="directHint" class="hint">Links like nano-url.org/code. Use 0 for none.</p>
+      <label for="linkLimit">Other links allowed</label>
+      <input id="linkLimit" type="number" inputmode="numeric" min="0" max="500" step="1" aria-describedby="linkHint">
+      <p id="linkHint" class="hint">Links that carry the user's name. Lowering a limit does not remove links that already exist.</p>
+      <p id="userError" class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button class="btn primary" type="submit">Save</button>
+        <button class="btn quiet" type="button" data-close>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="reportDialog" aria-labelledby="reportTitle">
+    <h2 id="reportTitle">Report a link</h2>
+    <p>Tell us about a nano-url.org link that is harmful. We check every report.</p>
+    <form id="reportForm" novalidate>
+      <label for="reportLink">Short link</label>
+      <input id="reportLink" type="text" inputmode="url" placeholder="nano-url.org/…" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <label for="reportReason">What is wrong?</label>
+      <select id="reportReason">
+        <option value="scam">Scam or fake website</option>
+        <option value="virus">Virus or harmful download</option>
+        <option value="offensive">Offensive content</option>
+        <option value="other">Something else</option>
+      </select>
+      <label for="reportDetails">Details (optional)</label>
+      <textarea id="reportDetails" rows="3" maxlength="500"></textarea>
+      <p id="reportError" class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button class="btn primary" type="submit">Send report</button>
         <button class="btn quiet" type="button" data-close>Cancel</button>
       </div>
     </form>

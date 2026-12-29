@@ -1,785 +1,215 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Short Link Pro - Gemini Collaboration</title>
-
-    <link rel="icon" type="image/png" href="favicon.png">
-
-    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
-
-    <style>
-        body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
-            color: #e2e8f0;
-            margin: 0;
-            padding: 40px 20px;
-            min-height: 100vh;
-            display: flex;
-            flex-direction: column;
-        }
-
-        /* PREMIUM "FLOATING AURA" LOGO DESIGN */
-        .header-logo {
-            text-align: center;
-            margin-bottom: 40px;
-            display: flex;
-            justify-content: center;
-            position: relative;
-            /* Required for the aura */
-        }
-
-        /* The glowing blue aura BEHIND the logo */
-        .header-logo::before {
-            content: '';
-            position: absolute;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%);
-            width: 160px;
-            /* Slightly tighter to match your new radius */
-            height: 60px;
-            background: #38bdf8;
-            filter: blur(40px);
-            opacity: 0.5;
-            z-index: 0;
-            transition: 0.4s ease;
-        }
-
-        /* The Main Logo Container */
-        .header-logo div {
-            /* PRO TOUCH: A hyper-subtle radial gradient simulating lighting from above */
-            background: radial-gradient(ellipse at top, rgba(255, 255, 255, 1) 0%, rgba(240, 244, 248, 0.95) 100%);
-            padding: 20px 40px;
-            /* Tighter padding, perfectly proportioned */
-            border-radius: 20px;
-
-            /* Outer shadow for deep float, inner white shadow for top reflection */
-            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4), inset 0 2px 2px rgba(255, 255, 255, 1);
-            border: 1px solid rgba(255, 255, 255, 0.5);
-            display: inline-block;
-
-            /* CRITICAL FIX: Brings the white box ABOVE the glowing aura */
-            position: relative;
-            z-index: 1;
-            transition: 0.4s ease;
-            backdrop-filter: blur(10px);
-            /* Frosted glass effect */
-        }
-
-        .header-logo img {
-            max-height: 85px;
-            width: auto;
-            mix-blend-mode: multiply;
-            /* Keeps the logo seamlessly blended */
-            display: block;
-        }
-
-        /* The Hover Magic */
-        .header-logo:hover::before {
-            background: #4ade80;
-            /* Aura shifts to success-green! */
-            filter: blur(50px);
-            opacity: 0.7;
-            transform: translate(-50%, -50%) scale(1.1);
-        }
-
-        .header-logo:hover div {
-            transform: translateY(-4px);
-            /* Physically lifts off the page */
-            box-shadow: 0 25px 50px rgba(0, 0, 0, 0.5), inset 0 2px 2px rgba(255, 255, 255, 1);
-        }
-
-        .container {
-            display: flex;
-            flex-direction: column;
-            gap: 20px;
-            max-width: 900px;
-            margin: 0 auto;
-            width: 100%;
-            flex: 1;
-        }
-
-        .glass-panel {
-            background: rgba(30, 41, 59, 0.7);
-            backdrop-filter: blur(10px);
-            padding: 30px;
-            border-radius: 16px;
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
-        }
-
-        .tools-panel {
-            width: 100%;
-            position: relative;
-            box-sizing: border-box;
-        }
-
-        h2,
-        h3 {
-            margin-top: 0;
-            color: #f8fafc;
-            font-weight: 600;
-        }
-
-        h2 {
-            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-            padding-bottom: 15px;
-        }
-
-        .google-btn {
-            background-color: #f8fafc;
-            color: #1e293b;
-            border: none;
-            padding: 12px;
-            width: 100%;
-            font-size: 15px;
-            font-weight: bold;
-            border-radius: 8px;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 10px;
-            margin-bottom: 15px;
-            transition: 0.3s;
-        }
-
-        .google-btn:hover {
-            background-color: #e2e8f0;
-            transform: translateY(-2px);
-        }
-
-        .divider {
-            text-align: center;
-            margin: 15px 0;
-            color: #94a3b8;
-            font-size: 12px;
-            letter-spacing: 1px;
-        }
-
-        input[type="text"],
-        input[type="url"],
-        input[type="number"],
-        input[type="email"],
-        input[type="password"] {
-            width: 100%;
-            padding: 12px;
-            margin-top: 5px;
-            margin-bottom: 10px;
-            background: rgba(15, 23, 42, 0.6);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            border-radius: 8px;
-            color: white;
-            box-sizing: border-box;
-            transition: 0.3s;
-        }
-
-        input:focus {
-            outline: none;
-            border-color: #38bdf8;
-            box-shadow: 0 0 10px rgba(56, 189, 248, 0.3);
-        }
-
-        .readonly-input {
-            background-color: rgba(0, 0, 0, 0.3) !important;
-            cursor: not-allowed;
-            color: #94a3b8 !important;
-        }
-
-        .auth-btn-group {
-            display: flex;
-            gap: 10px;
-        }
-
-        .btn-email-login {
-            background-color: #38bdf8;
-            color: #0f172a;
-            flex: 1;
-            padding: 12px;
-            border: none;
-            border-radius: 8px;
-            cursor: pointer;
-            font-weight: bold;
-            transition: 0.3s;
-        }
-
-        .btn-email-signup {
-            background-color: transparent;
-            border: 1px solid #38bdf8;
-            color: #38bdf8;
-            flex: 1;
-            padding: 12px;
-            border-radius: 8px;
-            cursor: pointer;
-            font-weight: bold;
-            transition: 0.3s;
-        }
-
-        .btn-email-login:hover,
-        button.primary:hover {
-            background-color: #0ea5e9;
-            transform: translateY(-2px);
-        }
-
-        .btn-email-signup:hover {
-            background-color: rgba(56, 189, 248, 0.1);
-        }
-
-        .logout-btn {
-            background-color: transparent;
-            border: 1px solid #94a3b8;
-            color: #94a3b8;
-            padding: 10px 20px;
-            border-radius: 8px;
-            cursor: pointer;
-            transition: 0.3s;
-        }
-
-        .delete-account-btn {
-            background-color: rgba(239, 68, 68, 0.1);
-            border: 1px solid #ef4444;
-            color: #ef4444;
-            padding: 10px 20px;
-            border-radius: 8px;
-            cursor: pointer;
-            transition: 0.3s;
-        }
-
-        .delete-account-btn:hover {
-            background-color: #ef4444;
-            color: white;
-        }
-
-        .tabs {
-            margin-bottom: 20px;
-            border-bottom: 2px solid rgba(255, 255, 255, 0.05);
-            display: flex;
-            justify-content: space-between;
-        }
-
-        .tab-btn {
-            flex: 1;
-            text-align: center;
-            background: none;
-            border: none;
-            padding: 15px 10px;
-            cursor: pointer;
-            font-size: 16px;
-            font-weight: bold;
-            color: #94a3b8;
-            border-bottom: 2px solid transparent;
-            transition: 0.3s;
-        }
-
-        .tab-btn.active {
-            color: #38bdf8;
-            border-bottom: 2px solid #38bdf8;
-            background: rgba(56, 189, 248, 0.05);
-        }
-
-        .tab-btn:hover:not(.active) {
-            color: #cbd5e1;
-            background: rgba(255, 255, 255, 0.02);
-        }
-
-        .tab-content {
-            display: none;
-        }
-
-        .tab-content.active {
-            display: block;
-            animation: fadeIn 0.3s ease-in-out;
-        }
-
-        @keyframes fadeIn {
-            from {
-                opacity: 0;
-                transform: translateY(5px);
-            }
-
-            to {
-                opacity: 1;
-                transform: translateY(0);
-            }
-        }
-
-        label {
-            font-weight: 600;
-            display: block;
-            margin-top: 15px;
-            color: #cbd5e1;
-            font-size: 13px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-
-        button.primary {
-            width: 100%;
-            background-color: #38bdf8;
-            color: #0f172a;
-            border: none;
-            padding: 14px;
-            margin-top: 20px;
-            border-radius: 8px;
-            font-size: 16px;
-            font-weight: bold;
-            cursor: pointer;
-            transition: 0.3s;
-        }
-
-        .warning-box {
-            background-color: rgba(234, 179, 8, 0.1);
-            color: #fde047;
-            padding: 15px;
-            border-radius: 8px;
-            border: 1px solid rgba(234, 179, 8, 0.3);
-            font-size: 14px;
-            display: block;
-        }
-
-        .table-responsive {
-            overflow-x: auto;
-            -webkit-overflow-scrolling: touch;
-            width: 100%;
-        }
-
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 20px;
-            font-size: 14px;
-            table-layout: fixed;
-            min-width: 750px;
-        }
-
-        th,
-        td {
-            padding: 15px 10px;
-            text-align: left;
-            vertical-align: middle;
-            box-sizing: border-box;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-        }
-
-        th {
-            background-color: rgba(0, 0, 0, 0.2);
-            color: #cbd5e1;
-            font-weight: 600;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-        }
-
-        .cell-index {
-            font-weight: bold;
-            color: #94a3b8;
-            font-size: 14px;
-        }
-
-        .action-btn {
-            padding: 8px 12px;
-            border: none;
-            border-radius: 6px;
-            cursor: pointer;
-            font-size: 12px;
-            font-weight: bold;
-            transition: 0.2s;
-            display: inline-block;
-            text-align: center;
-            text-decoration: none;
-        }
-
-        .btn-copy {
-            background-color: rgba(56, 189, 248, 0.15);
-            color: #38bdf8;
-            border: 1px solid #38bdf8;
-        }
-
-        .btn-edit {
-            background-color: rgba(249, 115, 22, 0.2);
-            color: #fb923c;
-            border: 1px solid #f97316;
-        }
-
-        .btn-delete {
-            background-color: rgba(239, 68, 68, 0.2);
-            color: #f87171;
-            border: 1px solid #ef4444;
-        }
-
-        .action-btn:hover {
-            filter: brightness(1.2);
-            transform: translateY(-1px);
-        }
-
-        .footer {
-            max-width: 900px;
-            margin: 40px auto 0 auto;
-            width: 100%;
-            text-align: center;
-            box-sizing: border-box;
-        }
-
-        .support-btn:hover {
-            transform: scale(1.05);
-            filter: brightness(1.1);
-        }
-
-        .footer-links {
-            margin-top: 20px;
-            font-size: 13px;
-            color: #94a3b8;
-            display: flex;
-            justify-content: center;
-            gap: 20px;
-        }
-
-        .footer-links a {
-            color: #38bdf8;
-            text-decoration: none;
-            transition: 0.2s;
-        }
-
-        .footer-links a:hover {
-            color: #0ea5e9;
-            text-decoration: underline;
-        }
-
-        .footer-links span {
-            cursor: pointer;
-            transition: 0.2s;
-        }
-
-        .footer-links span:hover {
-            color: #cbd5e1;
-        }
-
-        .modal-overlay {
-            display: none;
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: rgba(0, 0, 0, 0.8);
-            z-index: 1000;
-            justify-content: center;
-            align-items: center;
-            backdrop-filter: blur(5px);
-        }
-
-        .modal-content {
-            max-width: 500px;
-            width: 90%;
-            text-align: left;
-        }
-
-        @media (max-width: 768px) {
-            body {
-                padding: 20px 10px;
-            }
-
-            .glass-panel {
-                padding: 20px;
-            }
-        }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Short Link Pro: short links on nano-url.org</title>
+  <meta name="description" content="Turn a long address into a short link you can remember, with a QR code and click counts.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="stylesheet" href="style.css">
 </head>
-
 <body>
+  <header class="bar">
+    <a class="brand" href="./"><img src="favicon.png" alt="" width="36" height="36">Short Link Pro</a>
+    <button id="accountBtn" class="btn quiet" type="button" hidden></button>
+  </header>
 
-    <div class="header-logo">
-        <div>
-            <img src="Gemini_Generated_new_logo.png"
-                alt="Short Link Pro - Turn long, chaotic links into permanent, memorable shortcuts.">
+  <main>
+    <section class="create" aria-labelledby="createTitle">
+      <h1 id="createTitle">Make a long link short</h1>
+
+      <form id="createForm" novalidate>
+        <label for="longUrl">Long address</label>
+        <input id="longUrl" type="url" inputmode="url" placeholder="https://example.com/a/very/long/page" autocomplete="off" required>
+
+        <fieldset id="kindField" class="kind" hidden>
+          <legend>Link type</legend>
+          <label><input type="radio" name="kind" value="direct" checked> <span>Direct <small>nano-url.org/code</small></span></label>
+          <label><input type="radio" name="kind" value="named"> <span>With my name <small id="kindName"></small></span></label>
+        </fieldset>
+
+        <label for="code">Short code</label>
+        <div class="address">
+          <span id="prefix">nano-url.org/</span>
+          <input id="code" type="text" placeholder="result2026" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" required>
         </div>
+
+        <div class="row">
+          <div id="expiryField">
+            <label for="expiry">Expires</label>
+            <select id="expiry">
+              <option value="0">Never</option>
+              <option value="1">After 1 day</option>
+              <option value="7">After 7 days</option>
+              <option value="30">After 30 days</option>
+              <option value="90">After 90 days</option>
+              <option value="365">After 1 year</option>
+            </select>
+          </div>
+          <button class="btn primary" type="submit">Create link</button>
+        </div>
+        <p id="createError" class="error" role="alert" hidden></p>
+        <p id="guestNote" class="note" hidden>Without an account you can make 2 links, and they stop working after 7 days.
+          <button type="button" class="link" data-open="signInDialog">Sign in to keep them for good</button></p>
+      </form>
+
+      <div id="result" class="result" role="status" hidden>
+        <p>Your link is ready</p>
+        <a id="resultLink" target="_blank" rel="noopener"></a>
+        <div class="actions">
+          <button id="resultCopy" class="btn primary" type="button">Copy link</button>
+          <button id="resultQr" class="btn" type="button">QR code</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="claim" class="claim" aria-labelledby="claimTitle" hidden>
+      <h2 id="claimTitle">Choose your link name</h2>
+      <p>It appears in every link you make, and it cannot be changed later. Include a number, for example <b>asha12</b>.</p>
+      <form id="claimForm" novalidate>
+        <label for="claimName">Link name</label>
+        <div class="address">
+          <span>nano-url.org/</span>
+          <input id="claimName" type="text" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="asha12" required>
+        </div>
+        <button class="btn primary" type="submit">Save name</button>
+        <p id="claimError" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section id="linksSection" aria-labelledby="linksTitle">
+      <div class="linksHead">
+        <h2 id="linksTitle">Your links <span id="linkCount"></span></h2>
+        <button id="exportBtn" class="btn quiet" type="button" hidden>Export CSV</button>
+      </div>
+      <input id="search" type="search" placeholder="Search your links" aria-label="Search your links" hidden>
+      <p id="linksMessage" class="empty" role="status">Loading…</p>
+      <button id="retryBtn" class="btn" type="button" hidden>Try again</button>
+      <ul id="links"></ul>
+    </section>
+  </main>
+
+  <footer>
+    <button type="button" class="link" data-open="supportDialog">Support the developer</button>
+    <a href="https://nano-url.org/brijesh.david/feedback" target="_blank" rel="noopener">Send feedback</a>
+    <button type="button" class="link" data-open="disclaimerDialog">Disclaimer</button>
+  </footer>
+
+  <template id="linkRow">
+    <li>
+      <div class="what">
+        <a class="short" target="_blank" rel="noopener"></a>
+        <a class="long" target="_blank" rel="noopener noreferrer"></a>
+        <p class="meta"></p>
+      </div>
+      <div class="actions">
+        <button class="btn" type="button" data-act="copy">Copy</button>
+        <button class="btn quiet" type="button" data-act="qr">QR</button>
+        <button class="btn quiet" type="button" data-act="edit">Edit</button>
+        <button class="btn quiet danger" type="button" data-act="delete">Delete</button>
+      </div>
+    </li>
+  </template>
+
+  <dialog id="signInDialog" aria-labelledby="signInTitle">
+    <h2 id="signInTitle">Sign in</h2>
+    <p>With a free account you can keep 10 links, edit them any time and see how often they are opened.</p>
+    <button id="googleBtn" class="btn google" type="button">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.615z"/><path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.184l-2.908-2.258c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332C2.438 15.983 5.482 18 9 18z"/><path fill="#FBBC05" d="M3.964 10.71c-.18-.54-.282-1.117-.282-1.71s.102-1.17.282-1.71V4.958H.957C.347 6.175 0 7.55 0 9.001c0 1.452.348 2.827.957 4.043l3.007-2.334z"/><path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0 5.482 0 2.438 2.017.957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z"/></svg>
+      Continue with Google
+    </button>
+    <form id="emailForm" novalidate>
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="email" required>
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password" minlength="6" required>
+      <div class="actions">
+        <button class="btn primary" type="submit" value="in">Sign in</button>
+        <button class="btn" type="submit" value="up">Create account</button>
+      </div>
+      <button id="forgotBtn" type="button" class="link">Forgot password?</button>
+      <p id="authMessage" role="alert" hidden></p>
+    </form>
+    <button class="btn quiet close" type="button" data-close>Close</button>
+  </dialog>
+
+  <dialog id="accountDialog" aria-labelledby="accountTitle">
+    <h2 id="accountTitle">Your account</h2>
+    <p>Signed in as <b id="accountEmail"></b></p>
+    <div class="actions">
+      <button id="signOutBtn" class="btn primary" type="button">Sign out</button>
+      <button id="deleteAccountBtn" class="btn quiet danger" type="button">Delete account</button>
     </div>
+    <p id="accountError" class="error" role="alert" hidden></p>
+    <button class="btn quiet close" type="button" data-close>Close</button>
+  </dialog>
 
-    <div class="container">
+  <dialog id="editDialog" aria-labelledby="editTitle">
+    <h2 id="editTitle">Edit link</h2>
+    <p id="editShort" class="mono"></p>
+    <form id="editForm" novalidate>
+      <label for="editUrl">Long address</label>
+      <input id="editUrl" type="url" inputmode="url" required>
+      <label for="editExpiry">Expires</label>
+      <select id="editExpiry"></select>
+      <p id="editError" class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button class="btn primary" type="submit">Save changes</button>
+        <button class="btn quiet" type="button" data-close>Cancel</button>
+      </div>
+    </form>
+  </dialog>
 
-        <div class="glass-panel tools-panel">
-
-            <div class="tabs">
-                <button class="tab-btn active" id="createTabBtn" onclick="switchTab('create')">Generator</button>
-                <button class="tab-btn" id="manageTabBtn"
-                    onclick="switchTab('manage'); window.loadLinks();">Database</button>
-                <button class="tab-btn" id="accountTabBtn" onclick="switchTab('account')">Account</button>
-            </div>
-
-            <div id="create" class="tab-content active">
-                <h2 style="border: none; margin-bottom: 15px;">Link Engine</h2>
-                <div id="guestWarning" class="warning-box" style="margin-bottom: 20px;">
-                    <strong>Guest Protocol Active:</strong> You are operating anonymously. Links generated here will
-                    self-destruct after 7 days (Limit: 2 max). <br><br>
-                    <span style="font-size: 13px; color: #cbd5e1;"><em>Note: Do not clear your browser cache if you wish
-                            to continue managing your active temporary links in the Database tab.</em></span>
-                </div>
-                <label>Active Prefix</label>
-                <input type="text" id="username" class="readonly-input" readonly>
-                <label>Custom Shortcode</label>
-                <input type="text" id="shortcode" placeholder="e.g., result2026">
-                <label>Target Destination (Long URL)</label>
-                <input type="url" id="longUrl" placeholder="https://example.com/very-long-link">
-                <button class="primary" onclick="window.generateShortLink()">Deploy Short Link</button>
-                <p id="createMsg"
-                    style="color: #4ade80; display: none; font-weight: bold; margin-top: 15px; text-align: center;"></p>
-            </div>
-
-            <div id="manage" class="tab-content">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
-                    <h2 style="border: none; margin: 0;">Link Registry</h2>
-                    <button
-                        style="background: transparent; border: 1px solid #94a3b8; color: #94a3b8; padding: 6px 12px; border-radius: 6px; cursor: pointer; transition: 0.3s;"
-                        onmouseover="this.style.color='#fff'; this.style.borderColor='#fff'"
-                        onmouseout="this.style.color='#94a3b8'; this.style.borderColor='#94a3b8'"
-                        onclick="window.exportCSV()">Export CSV</button>
-                </div>
-
-                <div id="guestWarningDatabase" class="warning-box" style="margin-bottom: 20px; display: none;">
-                    <strong>Guest Protocol Active:</strong> You are operating anonymously. Links generated here will
-                    self-destruct after 7 days (Limit: 2 max). <br><br>
-                    <span style="font-size: 13px; color: #cbd5e1;"><em>Note: Do not clear your browser cache if you wish
-                            to continue managing your active temporary links in the Database tab.</em></span>
-                </div>
-
-                <div class="table-responsive">
-                    <table id="linksTable">
-                        <thead>
-                            <tr>
-                                <th style="width: 5%; text-align: center;">#</th>
-                                <th style="width: 25%;" id="dynamicUrlHeader">nano-url.org/prefix</th>
-                                <th style="width: 40%;">Original URL</th>
-                                <th style="width: 30%; text-align: right;">System Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody id="linksBody">
-                            <tr>
-                                <td colspan="4" style="text-align: center; padding: 20px;">Querying database...</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            <div id="account" class="tab-content">
-
-                <div id="claimUsernameSection"
-                    style="display: none; background: rgba(56, 189, 248, 0.05); text-align: center; padding: 25px; border-radius: 12px; border: 1px dashed #38bdf8; margin-bottom: 20px;">
-                    <h3 style="margin-top:0; color:#38bdf8;">Initialize Your Workspace</h3>
-                    <p style="font-size: 14px; color: #cbd5e1;">Choose a name and a lucky number to create your
-                        permanent link prefix.</p>
-                    <div
-                        style="display: flex; gap: 10px; justify-content: center; margin-top: 15px; max-width: 400px; margin: 15px auto;">
-                        <input type="text" id="claimName" placeholder="Name (e.g. Brijesh)" style="flex: 1;">
-                        <input type="number" id="claimNumber" placeholder="No." min="1" max="9999"
-                            style="width: 100px;">
-                    </div>
-                    <button class="primary" style="margin-top: 15px; max-width: 400px; display: block; margin: 0 auto;"
-                        onclick="window.claimUsername()">Verify & Claim Workspace</button>
-                    <p id="claimMsg" style="margin-top: 10px; font-weight: bold; text-align: center;"></p>
-                </div>
-
-                <div id="loginForms" style="max-width: 400px; margin: 0 auto;">
-                    <h2 style="border: none; text-align: center;">Secure Access</h2>
-
-                    <div
-                        style="background: rgba(56, 189, 248, 0.05); border: 1px solid rgba(56, 189, 248, 0.2); padding: 15px; border-radius: 8px; margin-bottom: 20px; font-size: 13px; color: #cbd5e1; text-align: left; line-height: 1.5;">
-                        <strong style="color: #38bdf8; display: block; margin-bottom: 5px; font-size: 14px;">Why Create
-                            a Free Account?</strong>
-                        <ul style="margin: 0 0 10px 0; padding-left: 20px; color: #e2e8f0;">
-                            <li>Claim a permanent, custom prefix (e.g., nano-url.org/yourname).</li>
-                            <li>Links are permanent and never auto-delete.</li>
-                            <li>Unlock the ability to Edit target URLs anytime.</li>
-                            <li>Manage five times the capacity (up to 10 links).</li>
-                        </ul>
-                        <strong style="color: #38bdf8; display: block; margin-bottom: 5px; font-size: 14px;">How to
-                            Join:</strong>
-                        <p style="margin: 0;">Use the 1-Click Google Secure Login, OR enter a valid email and password
-                            (min 6 characters) and click <strong>Sign Up</strong>. <em>Note: You must click the
-                                verification link sent to your inbox before logging in!</em></p>
-                    </div>
-
-                    <button class="google-btn" onclick="window.loginWithGoogle()">
-                        <svg width="18" height="18" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg">
-                            <path
-                                d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.615z"
-                                fill="#4285F4" />
-                            <path
-                                d="M9 18c2.43 0 4.467-.806 5.956-2.184l-2.908-2.258c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332C2.438 15.983 5.482 18 9 18z"
-                                fill="#34A853" />
-                            <path
-                                d="M3.964 10.71c-.18-.54-.282-1.117-.282-1.71s.102-1.17.282-1.71V4.958H.957C.347 6.175 0 7.55 0 9.001c0 1.452.348 2.827.957 4.043l3.007-2.334z"
-                                fill="#FBBC05" />
-                            <path
-                                d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0 5.482 0 2.438 2.017.957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z"
-                                fill="#EA4335" />
-                        </svg>
-                        Continue with Google
-                    </button>
-                    <div class="divider">OR USE EMAIL</div>
-                    <input type="email" id="emailInput" placeholder="Email Address">
-                    <input type="password" id="passInput" placeholder="Password (Min 6 chars)">
-                    <div style="text-align: right; margin-top: -5px; margin-bottom: 15px;">
-                        <span style="color: #38bdf8; font-size: 12px; cursor: pointer; transition: 0.2s;"
-                            onclick="window.resetPassword()">Forgot Password?</span>
-                    </div>
-                    <div class="auth-btn-group">
-                        <button class="btn-email-login" onclick="window.loginWithEmail()">Log In</button>
-                        <button class="btn-email-signup" onclick="window.signUpWithEmail()">Sign Up</button>
-                    </div>
-                </div>
-
-                <div id="loggedInState" style="display: none; text-align: center; max-width: 400px; margin: 0 auto;">
-                    <div
-                        style="background: rgba(34, 197, 94, 0.1); color: #4ade80; padding: 15px; border-radius: 8px; font-weight: bold; margin-bottom: 15px; border: 1px solid rgba(34, 197, 94, 0.3);">
-                        Authentication Active</div>
-                    <p style="color: #94a3b8; font-size: 14px; margin-bottom: 5px;">Signed in as:</p>
-                    <p id="displayEmail"
-                        style="font-weight: bold; word-break: break-all; color: #e2e8f0; font-size: 18px; margin-top: 0;">
-                    </p>
-                    <button class="logout-btn" style="width: 100%; margin-top: 15px;"
-                        onclick="window.logout()">Disconnect Session</button>
-                    <button class="delete-account-btn" style="width: 100%; margin-top: 15px;"
-                        onclick="window.deleteUserAccount()">Permanently Delete Account</button>
-                </div>
-            </div>
-
-        </div>
+  <dialog id="qrDialog" class="center" aria-labelledby="qrTitle">
+    <h2 id="qrTitle">QR code</h2>
+    <canvas id="qrCanvas" role="img" aria-label="QR code for the link"></canvas>
+    <p id="qrText" class="mono"></p>
+    <div class="actions">
+      <a id="qrDownload" class="btn primary">Download image</a>
+      <button class="btn quiet" type="button" data-close>Close</button>
     </div>
+  </dialog>
 
-    <div class="footer glass-panel" style="padding: 20px;">
-        <p style="margin-top: 0; color: #cbd5e1; font-weight: bold; font-size: 14px;">Fuel the Developer! 🇮🇳</p>
+  <dialog id="confirmDialog" aria-labelledby="confirmTitle">
+    <h2 id="confirmTitle"></h2>
+    <p id="confirmText"></p>
+    <form method="dialog" class="actions">
+      <button id="confirmYes" class="btn primary dangerFill" value="yes"></button>
+      <button class="btn quiet" value="no">Cancel</button>
+    </form>
+  </dialog>
 
-        <div style="display: flex; justify-content: center;">
-            <button class="support-btn"
-                style="background: linear-gradient(135deg, #38bdf8 0%, #0ea5e9 100%); color: #0f172a; padding: 12px 25px; font-size: 16px; border-radius: 25px; cursor: pointer; border: none; font-weight: bold; transition: 0.2s;"
-                onclick="document.getElementById('supportModal').style.display='flex'">
-                Support Developer 😋🍗🍖
-            </button>
-        </div>
-
-        <div class="footer-links">
-            <a href="https://nano-url.org/brijesh.david/feedback" target="_blank">📝 Submit Feedback</a>
-            <span>|</span>
-            <span onclick="document.getElementById('disclaimerModal').style.display='flex'">⚠️ Disclaimer (No
-                Warranty)</span>
-        </div>
+  <dialog id="supportDialog" class="center" aria-labelledby="supportTitle">
+    <h2 id="supportTitle">Support the developer</h2>
+    <p>Buy a treat to fuel the next update 🙏</p>
+    <ul class="treats">
+      <li>😋 Panipuri <b>₹50</b></li>
+      <li>🍗 Chicken Tikka <b>₹200</b></li>
+      <li>🍖 BBQ Dinner <b>₹600+</b></li>
+    </ul>
+    <h3>India: UPI</h3>
+    <canvas id="upiCanvas" role="img" aria-label="UPI payment QR code"></canvas>
+    <p class="mono">developer-supply@ptyes</p>
+    <h3>Other countries</h3>
+    <div class="actions">
+      <a class="btn" href="https://paypal.me/brijeshdavid?locale.x=en_GB&amp;country.x=IN" target="_blank" rel="noopener">Pay with PayPal</a>
+      <button class="btn quiet" type="button" data-close>Close</button>
     </div>
+  </dialog>
 
-    <div id="disclaimerModal" class="modal-overlay" onclick="if(event.target === this) this.style.display='none'">
-        <div class="glass-panel modal-content" style="max-height: 90vh; overflow-y: auto;">
-            <h3 style="color: #f87171; margin-top: 0;">Legal Disclaimer</h3>
-            <p style="color: #cbd5e1; font-size: 14px; line-height: 1.6;">
-                <strong>Absolutely No Warranty or Guarantee.</strong><br><br>
-                Short Link Pro is provided "as is" and "as available" without any warranties, express or implied. We do
-                not guarantee continuous uptime, permanent data retention, or immunity from third-party
-                blocking.<br><br>
-                Users are entirely responsible for the content of the URLs they shorten. The developer reserves the
-                right to delete any links, modify the service, or shut down the engine at any time without prior notice
-                if required for technical or security reasons.
-            </p>
-            <button class="primary" style="background: #38bdf8; margin-top: 10px;"
-                onclick="document.getElementById('disclaimerModal').style.display='none'">I Understand & Accept</button>
-        </div>
-    </div>
+  <dialog id="disclaimerDialog" aria-labelledby="disclaimerTitle">
+    <h2 id="disclaimerTitle">Disclaimer</h2>
+    <p>Short Link Pro is provided "as is" and "as available", without warranties of any kind, express or implied. We do not guarantee continuous uptime, permanent data retention, or immunity from third-party blocking.</p>
+    <p>You are responsible for the content of the addresses you shorten. The developer may delete any link, change the service, or shut it down at any time without notice for technical or security reasons.</p>
+    <button class="btn primary close" type="button" data-close>Close</button>
+  </dialog>
 
-    <div id="supportModal" class="modal-overlay"
-        onclick="if(event.target === this) { this.style.display='none'; document.getElementById('upiSection').style.display='none'; }">
-        <div class="glass-panel modal-content"
-            style="text-align: center; max-width: 400px; max-height: 90vh; overflow-y: auto;">
-            <h3 style="color: #38bdf8; margin-top: 0;">Support the Developer 🙏</h3>
-            <p style="color: #cbd5e1; font-size: 14px; margin-bottom: 20px;">Choose a treat to fuel the next update:</p>
+  <div id="toast" role="status"></div>
 
-            <div
-                style="text-align: left; background: rgba(0,0,0,0.2); padding: 15px; border-radius: 12px; margin-bottom: 20px; color: #e2e8f0; font-size: 15px; border: 1px solid rgba(255,255,255,0.05);">
-                <div style="padding: 5px 0;">😋 Panipuri: <strong style="color: #4ade80; float: right;">₹50</strong>
-                </div>
-                <div style="padding: 5px 0;">🍗 Chicken Tikka: <strong
-                        style="color: #fb923c; float: right;">₹200</strong></div>
-                <div style="padding: 5px 0;">🍖 BBQ Dinner: <strong style="color: #f87171; float: right;">₹600+</strong>
-                </div>
-            </div>
-
-            <p style="color: #94a3b8; font-size: 13px; margin-bottom: 10px;">Select your payment method:</p>
-            <div style="display: flex; gap: 10px;">
-                <button class="primary"
-                    style="background: #10b981; flex: 1; padding: 12px; font-size: 14px; margin-top: 0;"
-                    onclick="document.getElementById('upiSection').style.display='block'">🇮🇳 India (UPI)</button>
-                <button class="primary"
-                    style="background: #0070ba; color: white; flex: 1; padding: 12px; font-size: 14px; margin-top: 0;"
-                    onclick="window.open('https://paypal.me/brijeshdavid?locale.x=en_GB&country.x=IN', '_blank')">🌍
-                    Global (PayPal)</button>
-            </div>
-
-            <div id="upiSection"
-                style="display: none; margin-top: 20px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,0.1);">
-                <p style="color: #4ade80; font-weight: bold; margin-bottom: 5px;">Scan to Pay via UPI</p>
-                <p
-                    style="color: #e2e8f0; font-size: 15px; margin-top: 0; user-select: all; letter-spacing: 0.5px; background: rgba(0,0,0,0.3); display: inline-block; padding: 5px 15px; border-radius: 20px; border: 1px solid rgba(255,255,255,0.1);">
-                    UPI ID: <strong style="color: #38bdf8;">developer-supply@ptyes</strong>
-                </p>
-                <div
-                    style="width: 160px; height: 160px; background: white; margin: 15px auto; padding: 10px; display: flex; align-items: center; justify-content: center; border-radius: 12px; box-shadow: 0 8px 25px rgba(0,0,0,0.5);">
-                    <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=upi://pay?pa=developer-supply@ptyes%26pn=Short%20Link%20Pro%20Developer%26cu=INR"
-                        alt="UPI QR Code" style="max-width: 100%; max-height: 100%; border-radius: 4px;">
-                </div>
-                <p style="color: #64748b; font-size: 12px; margin-top: 5px;">Works securely with GPay, PhonePe, Paytm,
-                    and BHIM.</p>
-            </div>
-
-            <button class="logout-btn" style="margin-top: 20px; width: 100%;"
-                onclick="document.getElementById('supportModal').style.display='none'; document.getElementById('upiSection').style.display='none';">Close</button>
-        </div>
-    </div>
-
-    <script>
-        function switchTab(tabId) {
-            // Hide all contents and deactivate all buttons
-            document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
-            document.querySelectorAll('.tab-btn').forEach(t => t.classList.remove('active'));
-
-            // Show selected content
-            document.getElementById(tabId).classList.add('active');
-
-            // Activate correct button regardless of how it was called
-            if (event && event.target && event.target.classList.contains('tab-btn')) {
-                event.target.classList.add('active');
-            } else {
-                if (tabId === 'create') document.getElementById('createTabBtn').classList.add('active');
-                if (tabId === 'manage') document.getElementById('manageTabBtn').classList.add('active');
-                if (tabId === 'account') document.getElementById('accountTabBtn').classList.add('active');
-            }
-        }
-
-        function copyToClipboard(text, buttonEl) {
-            navigator.clipboard.writeText(text).then(() => {
-                const originalText = buttonEl.innerText;
-                buttonEl.innerText = "Copied!";
-                buttonEl.style.borderColor = "#22c55e";
-                buttonEl.style.backgroundColor = "rgba(34, 197, 94, 0.2)";
-                buttonEl.style.color = "#4ade80";
-                setTimeout(() => {
-                    buttonEl.innerText = originalText;
-                    buttonEl.style.borderColor = "#38bdf8";
-                    buttonEl.style.backgroundColor = "rgba(56, 189, 248, 0.15)";
-                    buttonEl.style.color = "#38bdf8";
-                }, 1500);
-            });
-        }
-
-        function editLink(shortcode, destUrl) {
-            switchTab('create');
-            document.getElementById('shortcode').value = shortcode;
-            document.getElementById('longUrl').value = destUrl;
-            document.getElementById('longUrl').focus();
-        }
-    </script>
-
-    <script src="app_215748.latest.js"></script>
-
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+  <script src="vendor/qrcode.js"></script>
+  <script src="app.js"></script>
 </body>
-
 </html>

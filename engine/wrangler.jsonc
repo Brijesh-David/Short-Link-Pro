@@ -1,0 +1,26 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shortlink-engine",
+  "main": "src/index.js",
+  "compatibility_date": "2026-08-01",
+  // Keep anything set by hand in the Cloudflare dashboard.
+  "keep_vars": true,
+  "observability": { "enabled": true },
+  "vars": {
+    "APP_URL": "https://brijesh-david.github.io/Short-Link-Pro/",
+    "FIREBASE_PROJECT_ID": "url-shortener-logins"
+  },
+  // Secrets, set in the dashboard and never committed:
+  //   ADMIN_EMAIL        the one account that may create nano-url.org/<code>
+  //   SHEET_WEBHOOK_URL  optional Google Sheet log of new links
+  "kv_namespaces": [
+    { "binding": "LINKS_KV", "id": "c5c0605dd2804cff97fbe2b035607631" }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "STATS", "class_name": "LinkStats" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LinkStats"] }],
+  "ratelimits": [
+    { "name": "WRITE_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
+  ]
+}

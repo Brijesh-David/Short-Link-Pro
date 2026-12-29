@@ -177,3 +177,151 @@ test("deleting an account removes its links and retires the name", async () => {
   assert.equal((await call("/api/claim", { as: "new@x.com", body: { username: "asha1" } })).status, 409);
   assert.equal((await call("/api/me", { as: "ravi@x.com", claims: ravi })).username, "ravi2");
 });
+
+const owner = (path, body) => call(path, { as: "owner@x.com", claims: { name: "owner.x" }, body });
+const limits = (username, linkLimit, directLimit) => owner("/api/admin/limits", { username, linkLimit, directLimit });
+
+test("admin pages and actions are closed to everyone else", async () => {
+  for (const as of [undefined, "asha@x.com"]) {
+    const status = as ? 403 : 401;
+    for (const path of ["add", "rename", "block", "dismiss"])
+      assert.equal((await call(`/api/admin/${path}`, { as, claims: asha, body: { username: "ravi2", newName: "x1", blocked: true } })).status, status, path);
+    assert.equal((await call("/api/admin", { as, claims: asha })).status, status);
+    assert.equal((await call("/api/admin/limits", { as, claims: asha, body: { username: "asha1", linkLimit: 99, directLimit: 99 } })).status, status);
+    assert.equal((await call("/api/admin/delete", { as, claims: asha, body: { workspace: "asha1", code: "notes" } })).status, status);
+  }
+  assert.equal(await kv.get("plan:asha1"), null);
+  assert.equal(await kv.get("asha1/notes"), "https://e.com/notes");
+  await limits("asha1", 10, 3);
+  assert.equal((await go("/plan:asha1")).status, 404);
+});
+test("a user given direct links can make that many, and manage only their own", async () => {
+  const direct = (code, extra) => save("asha@x.com", { code, longUrl: "https://e.com", direct: true, ...extra }, asha);
+  await kv.put("quiz", "https://quiz.test/");
+  assert.equal((await direct("a1")).status, 403);
+  assert.equal((await limits("asha1", 10, 2)).status, 200);
+  assert.equal((await call("/api/me", { as: "asha@x.com", claims: asha })).directLimit, 2);
+  for (const [code, status] of [["quiz", 409], ["ravi2", 409], ["admin", 400], ["a1", 200], ["a2", 200], ["a3", 403]])
+    assert.equal((await direct(code)).status, status, code);
+  assert.equal((await direct("quiz", { update: true })).status, 403);
+  assert.equal((await direct("a1", { update: true, longUrl: "https://e.com/2" })).status, 200);
+  const remove = (as, claims, code) => call("/api/links/delete", { as, claims, body: { code, direct: true } });
+  assert.equal((await remove("asha@x.com", asha, "quiz")).status, 403);
+  assert.equal((await remove("ravi@x.com", ravi, "a1")).status, 403);
+  // The admin's own list leaves out other people's direct links; hers leaves out the admin's.
+  const codes = async (as, claims) => (await call("/api/links", { as, claims })).links.filter((l) => l.direct).map((l) => l.code);
+  assert.deepEqual(await codes("owner@x.com", { name: "owner.x" }), ["quiz"]);
+  assert.deepEqual(await codes("asha@x.com", asha), ["a1", "a2"]);
+  // An admin edit keeps the owner. Lowering the limit keeps links working and manageable.
+  await save("owner@x.com", { code: "a1", longUrl: "https://e.com/3", direct: true, update: true });
+  await limits("asha1", 10, 0);
+  assert.deepEqual(await codes("asha@x.com", asha), ["a1", "a2"]);
+  assert.equal((await go("/a1")).headers.get("location"), "https://e.com/3");
+  assert.equal((await remove("asha@x.com", asha, "a1")).status, 200);
+  assert.equal((await direct("a1")).status, 403);
+  await call("/api/account/delete", { as: "asha@x.com", claims: asha, body: {} });
+  assert.equal(await kv.get("a2"), null);
+  assert.equal(await kv.get("plan:asha1"), null);
+  assert.equal(await kv.get("quiz"), "https://quiz.test/");
+});
+test("custom link limits apply, and bad limits are refused", async () => {
+  await limits("asha1", 1, 0);
+  assert.equal((await save("asha@x.com", { code: "n", longUrl: "https://e.com" }, asha)).status, 403);
+  await limits("asha1", 2, 0);
+  assert.equal((await save("asha@x.com", { code: "n", longUrl: "https://e.com" }, asha)).status, 200);
+  await limits("ravi2", 0, 0);
+  assert.equal((await save("ravi@x.com", { code: "n", longUrl: "https://e.com" }, ravi)).status, 403);
+  for (const bad of [-1, 1.5, "5", 501, null, undefined]) assert.equal((await limits("asha1", 10, bad)).status, 400, String(bad));
+  assert.equal((await limits("nobody9", 10, 3)).status, 404);
+});
+test("admin sees every link and user, and can delete any link but no records", async () => {
+  await kv.put("quiz", "https://quiz.test/");
+  await kv.put("Old Name/x", "https://old.test/");
+  await kv.put("account:gone3", "deleted");
+  await save(undefined, { ...GUEST, code: "g", longUrl: "https://e.com" });
+  await go("/asha1/notes");
+  await new Promise((r) => setTimeout(r, 100));
+  const { links, users } = await owner("/api/admin");
+  assert.deepEqual(links.map((l) => `${l.workspace}/${l.code}`).sort(), ["@root/quiz", "Old Name/x", "asha1/notes", "guest_ab12/g"]);
+  assert.ok(links.find((l) => l.code === "notes").clicks >= 1);
+  assert.deepEqual(users.map((u) => [u.username, u.email]).sort(), [["Old Name", null], ["asha1", "asha@x.com"], ["ravi2", "ravi@x.com"]]);
+  const del = (workspace, code) => owner("/api/admin/delete", { workspace, code });
+  for (const l of links) assert.equal((await del(l.workspace, l.code)).status, 200);
+  assert.equal((await owner("/api/admin")).links.length, 0);
+  for (const [w, c] of [["@root", "account:asha1"], ["@root", "asha1/x"], ["account:asha1", "x"], ["", "x"], ["asha1", ""]])
+    assert.equal((await del(w, c)).status, 400, `${w}|${c}`);
+  assert.equal(await kv.get("account:asha1"), "asha@x.com");
+});
+
+const add = (email, username, extra) => owner("/api/admin/add", { email, username, linkLimit: 10, directLimit: 3, ...extra });
+test("admin sets up a custom name by email, ready at first sign in", async () => {
+  assert.equal((await add("Meera@X.com", "meera.david")).status, 200);
+  for (const [email, name, status] of [["meera@x.com", "other", 409], ["asha@x.com", "asha.new", 409], ["z@x.com", "ravi2", 409], ["bad", "zed", 400], ["z@x.com", "a/b", 400]])
+    assert.equal((await add(email, name)).status, status, `${email} ${name}`);
+  assert.equal((await call("/api/me", { as: "thief@x.com", claims: { name: "meera.david" } })).username, null);
+  const me = await call("/api/me", { as: "meera@x.com", claims: { name: "Meera D" } });
+  assert.deepEqual([me.username, me.directLimit], ["meera.david", 3]);
+  assert.equal(await kv.get("invite:meera@x.com"), null);
+  assert.equal((await call("/api/me", { as: "meera@x.com", claims: { name: "Meera D" } })).username, "meera.david");
+});
+test("a name from before registration can be given back to its user", async () => {
+  await kv.put("Old Name/x", "https://old.test/"); await kv.put("legacy/x", "https://old.test/");
+  assert.equal((await add("leg@x.com", "legacy")).status, 200);
+  assert.deepEqual((await call("/api/links", { as: "leg@x.com" })).links.map((l) => l.code), ["x"]);
+});
+test("renaming keeps old addresses, clicks, limits, direct links and sign in", async () => {
+  await call("/api/me", { as: "asha@x.com", claims: asha });
+  await limits("asha1", 7, 2);
+  await save("asha@x.com", { code: "vip", longUrl: "https://vip.test", direct: true }, asha);
+  await save("asha@x.com", { code: "e", longUrl: "https://e.com", expiresInDays: 5 }, asha);
+  await go("/asha1/notes"); await new Promise((r) => setTimeout(r, 100));
+  const before = (await call("/api/links", { as: "asha@x.com", claims: asha })).links;
+  const rename = (username, newName) => owner("/api/admin/rename", { username, newName });
+  assert.equal((await rename("asha1", "ravi2")).status, 409);
+  assert.equal((await rename("nobody", "x1")).status, 404);
+  assert.equal((await rename("asha1", "asha.patel")).status, 200);
+  for (const p of ["/asha1/notes", "/asha.patel/notes"]) assert.equal((await go(p)).headers.get("location"), "https://e.com/notes", p);
+  const me = await call("/api/me", { as: "asha@x.com", claims: asha });
+  assert.deepEqual([me.username, me.limit, me.directLimit], ["asha.patel", 7, 2]);
+  const after = (await call("/api/links", { as: "asha@x.com", claims: asha })).links;
+  assert.deepEqual(after.map((l) => [l.code, l.expires, l.date]), before.map((l) => [l.code, l.expires, l.date]));
+  assert.ok(after.find((l) => l.code === "notes").clicks >= before.find((l) => l.code === "notes").clicks);
+  assert.equal((await save("asha@x.com", { code: "vip", longUrl: "https://vip2.test", direct: true, update: true }, asha)).status, 200);
+  assert.ok(!(await owner("/api/admin")).users.some((u) => u.username === "asha1"));
+  assert.equal((await call("/api/claim", { as: "new@x.com", body: { username: "asha1" } })).status, 409);
+  assert.equal((await rename("asha.patel", "asha1")).status, 200);
+  assert.equal((await call("/api/me", { as: "asha@x.com", claims: asha })).username, "asha1");
+  assert.equal((await go("/asha.patel/notes")).status, 302);
+});
+test("blocking turns off every link of a user and stops changes, and can be undone", async () => {
+  await limits("asha1", 10, 1);
+  await save("asha@x.com", { code: "vip", longUrl: "https://vip.test", direct: true }, asha);
+  const block = (username, blocked) => owner("/api/admin/block", { username, blocked });
+  assert.equal((await block("owner.x", true)).status, 400);
+  assert.equal((await block("asha1", true)).status, 200);
+  for (const p of ["/asha1/notes", "/vip"]) assert.equal((await go(p)).status, 403, p);
+  assert.equal((await save("asha@x.com", { code: "n", longUrl: "https://e.com" }, asha)).status, 403);
+  assert.equal((await call("/api/links/delete", { as: "asha@x.com", claims: asha, body: { code: "notes" } })).status, 403);
+  assert.equal((await call("/api/account/delete", { as: "asha@x.com", claims: asha, body: {} })).status, 403);
+  assert.equal((await call("/api/me", { as: "asha@x.com", claims: asha })).blocked, true);
+  assert.equal((await owner("/api/admin")).users.find((u) => u.username === "asha1").blocked, true);
+  await block("asha1", false);
+  for (const p of ["/asha1/notes", "/vip"]) assert.equal((await go(p)).status, 302, p);
+});
+test("anyone can report a link; the admin sees it once and can dismiss or delete it", async () => {
+  await kv.put("quiz", "https://quiz.test/");
+  const report = (link, extra) => call("/api/report", { body: { link, reason: "scam", ...extra } });
+  for (const [link, status] of [["nano.test/asha1/notes", 200], ["https://nano.test/ASHA1/notes", 200], ["nano.test/quiz", 200], ["nano.test/none", 404], ["nano.test/account:asha1", 404], ["evil.test/x", 400], ["", 400]])
+    assert.equal((await report(link, { details: "Asks for my bank PIN" })).status, status, link);
+  assert.equal((await report("nano.test/quiz", { reason: "zzz" })).status, 400);
+  assert.equal((await owner("/api/me")).reports, 2);
+  const { reports } = await owner("/api/admin");
+  assert.deepEqual(reports.map((r) => [r.link, r.count]).sort(), [["asha1/notes", 2], ["quiz", 1]]);
+  assert.equal(reports[0].details, "Asks for my bank PIN");
+  await owner("/api/admin/dismiss", { link: "quiz" });
+  await owner("/api/admin/rename", { username: "asha1", newName: "asha" });
+  assert.deepEqual((await owner("/api/admin")).reports.map((r) => [r.link, r.count]), [["asha/notes", 2]]);
+  await owner("/api/admin/delete", { workspace: "asha", code: "notes" });
+  assert.equal((await owner("/api/me")).reports, 0);
+  assert.equal(await kv.get("quiz"), "https://quiz.test/");
+});
